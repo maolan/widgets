@@ -3,8 +3,8 @@ use crate::{
     piano::{note_color, note_two_edge_gradient, row_height},
 };
 use iced::{
-    Color, Element, Length, Point,
-    widget::{container, pin},
+    Color, Element, Length, Point, alignment,
+    widget::{container, pin, text},
 };
 
 /// Descending MIDI pitches displayed by the piano roll. All geometry and editing
@@ -43,6 +43,23 @@ impl PitchRows {
         self.row(pitch)
             .map_or(pitch, |row| self.pitch_at(row as f32 + rows.round()))
     }
+}
+
+fn note_name(pitch: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    format!(
+        "{}{}",
+        NAMES[usize::from(pitch % 12)],
+        i16::from(pitch / 12) - 1
+    )
+}
+
+fn note_label(pitch: u8, width: f32) -> String {
+    let name = note_name(pitch);
+    let max_chars = ((width - 4.0) / 6.0).floor().max(0.0) as usize;
+    name.chars().take(max_chars).collect()
 }
 
 pub struct PianoRoll<'a, Message> {
@@ -110,17 +127,28 @@ impl<'a, Message: 'a> PianoRoll<'a, Message> {
             let y = y_idx as f32 * row_h + 1.0;
             let x = note.start_sample as f32 * pps;
             let w = (note.length_samples as f32 * pps).max(2.0);
+            let h = (row_h - 2.0).max(2.0);
             let color = self
                 .note_color
                 .unwrap_or_else(|| note_color(note.velocity, note.channel));
             layers.push(
-                pin(container("")
-                    .width(Length::Fixed(w))
-                    .height(Length::Fixed((row_h - 2.0).max(2.0)))
-                    .style(move |_theme| container::Style {
-                        background: Some(note_two_edge_gradient(color)),
-                        ..container::Style::default()
-                    }))
+                pin(container(
+                    text(note_label(note.pitch, w))
+                        .size(10)
+                        .color(Color::from_rgb(0.95, 0.95, 0.98))
+                        .width(Length::Fill)
+                        .align_y(alignment::Vertical::Center)
+                        .wrapping(text::Wrapping::None),
+                )
+                .width(Length::Fixed(w))
+                .height(Length::Fixed(h))
+                .padding([0, 2])
+                .align_y(alignment::Vertical::Center)
+                .clip(true)
+                .style(move |_theme| container::Style {
+                    background: Some(note_two_edge_gradient(color)),
+                    ..container::Style::default()
+                }))
                 .position(Point::new(x, y))
                 .into(),
             );
@@ -159,6 +187,24 @@ mod tests {
             1.0,
             container("").into(),
         )
+    }
+
+    #[test]
+    fn note_names_use_midi_pitch_and_octave() {
+        assert_eq!(note_name(0), "C-1");
+        assert_eq!(note_name(48), "C3");
+        assert_eq!(note_name(49), "C#3");
+        assert_eq!(note_name(50), "D3");
+        assert_eq!(note_name(60), "C4");
+        assert_eq!(note_name(127), "G9");
+    }
+
+    #[test]
+    fn note_labels_are_trimmed_to_fit_note_width() {
+        assert_eq!(note_label(49, 22.0), "C#3");
+        assert_eq!(note_label(49, 16.0), "C#");
+        assert_eq!(note_label(49, 10.0), "C");
+        assert_eq!(note_label(49, 2.0), "");
     }
 
     #[test]
