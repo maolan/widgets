@@ -401,7 +401,7 @@ where
     pub note_count: u8,
     pub midnam_note_names: HashMap<u8, String>,
     pub orientation: Orientation,
-    /// Cached names count for widget identity
+    highlighted_keys: Option<HashSet<u8>>,
     on_press: Press,
     on_release: Release,
 }
@@ -422,9 +422,21 @@ where
             note_count: octave_note_count(octave),
             midnam_note_names,
             orientation: Orientation::Degree0,
+            highlighted_keys: None,
             on_press,
             on_release,
         }
+    }
+
+    pub fn with_highlighted_pitch(mut self, pitch: Option<u8>) -> Self {
+        self.highlighted_keys = Some(
+            pitch
+                .filter(|p| p / 12 == self.octave)
+                .map(|p| p % 12)
+                .into_iter()
+                .collect(),
+        );
+        self
     }
 
     pub fn with_orientation(mut self, orientation: Orientation) -> Self {
@@ -500,11 +512,15 @@ where
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
+        let pressed = self
+            .highlighted_keys
+            .as_ref()
+            .unwrap_or(&state.pressed_notes);
         if self.note_count == NOTES_PER_OCTAVE as u8 {
             draw_octave(
                 renderer,
                 bounds,
-                &state.pressed_notes,
+                pressed,
                 self.octave,
                 &self.midnam_note_names,
                 self.orientation,
@@ -513,7 +529,7 @@ where
             draw_partial_octave(
                 renderer,
                 bounds,
-                &state.pressed_notes,
+                pressed,
                 self.octave,
                 &self.midnam_note_names,
                 self.orientation,

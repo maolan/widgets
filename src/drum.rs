@@ -8,6 +8,10 @@ use std::collections::HashSet;
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrumMessage {
     NoteSelected(usize),
+    NoteDragHover {
+        note_index: Option<usize>,
+    },
+    NoteDragEnd,
     ClearSelection,
     NoteCreate {
         start_sample: usize,
@@ -152,6 +156,7 @@ impl Program<DrumMessage> for DrumRollInteraction {
                         state.drag_start = Some(position);
                         state.drag_current = Some(position);
                         state.drag_note_index = Some(note_idx);
+                        state.hover_note_index = Some(note_idx);
                         state.dragging_mode = DraggingMode::DraggingNote;
                         return Some(
                             CanvasAction::publish(DrumMessage::NoteSelected(note_idx))
@@ -207,6 +212,13 @@ impl Program<DrumMessage> for DrumRollInteraction {
                         }));
                     }
                     DraggingMode::DraggingNote => {
+                        let hovered = self.note_at_position(position, pps, notes);
+                        if hovered != state.hover_note_index {
+                            state.hover_note_index = hovered;
+                            return Some(CanvasAction::publish(DrumMessage::NoteDragHover {
+                                note_index: hovered,
+                            }));
+                        }
                         return Some(CanvasAction::request_redraw());
                     }
                     DraggingMode::CreatingNote => {
@@ -236,6 +248,7 @@ impl Program<DrumMessage> for DrumRollInteraction {
                 {
                     state.drag_start = None;
                     state.drag_current = None;
+                    state.hover_note_index = None;
                     state.dragging_mode = DraggingMode::None;
                     return Some(
                         CanvasAction::publish(DrumMessage::NoteDelete(note_idx)).and_capture(),
@@ -260,6 +273,7 @@ impl Program<DrumMessage> for DrumRollInteraction {
                                 .position_in(bounds)
                                 .or(drag_current)
                                 .unwrap_or(drag_start);
+                            state.hover_note_index = None;
                             if let Some(original_note) = notes.get(note_idx) {
                                 let delta_x = position.x - drag_start.x;
                                 let delta_samples = (delta_x / pps) as i64;
@@ -275,6 +289,9 @@ impl Program<DrumMessage> for DrumRollInteraction {
                                     );
                                 }
                             }
+                            return Some(
+                                CanvasAction::publish(DrumMessage::NoteDragEnd).and_capture(),
+                            );
                         }
                     }
                     DraggingMode::CreatingNote => {}
@@ -610,7 +627,7 @@ mod tests {
         let mut state = DrumRollInteractionState::default();
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(200.0, 100.0));
         let press_cursor = mouse::Cursor::Available(Point::new(15.0, 22.0));
-        let drag_cursor = mouse::Cursor::Available(Point::new(35.0, 22.0));
+        let drag_cursor = mouse::Cursor::Available(Point::new(15.0, 22.0));
 
         let _ = interaction.update(
             &mut state,
@@ -623,7 +640,7 @@ mod tests {
             .update(
                 &mut state,
                 &Event::Mouse(mouse::Event::CursorMoved {
-                    position: Point::new(35.0, 22.0),
+                    position: Point::new(15.0, 22.0),
                 }),
                 bounds,
                 drag_cursor,
@@ -632,6 +649,72 @@ mod tests {
 
         let (message, _status) = action_message(action);
         assert!(message.is_none());
+    }
+
+    #[test]
+    fn drum_roll_drag_publishes_only_changed_hovered_notes() {
+        let interaction = DrumRollInteraction::new(
+            vec![drum_note(10, 36), drum_note(40, 38)],
+            1.0,
+            1.0,
+            vec![36, 38],
+            20.0,
+            None,
+            HashSet::new(),
+        );
+        let mut state = DrumRollInteractionState::default();
+        let bounds = Rectangle::new(Point::ORIGIN, Size::new(200.0, 100.0));
+
+        let _ = interaction.update(
+            &mut state,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            bounds,
+            mouse::Cursor::Available(Point::new(15.0, 2.0)),
+        );
+
+        let enter_second = interaction
+            .update(
+                &mut state,
+                &Event::Mouse(mouse::Event::CursorMoved {
+                    position: Point::new(45.0, 22.0),
+                }),
+                bounds,
+                mouse::Cursor::Available(Point::new(45.0, 22.0)),
+            )
+            .expect("enter second note");
+        assert_eq!(
+            action_message(enter_second).0,
+            Some(DrumMessage::NoteDragHover {
+                note_index: Some(1)
+            })
+        );
+
+        let stay_second = interaction
+            .update(
+                &mut state,
+                &Event::Mouse(mouse::Event::CursorMoved {
+                    position: Point::new(46.0, 22.0),
+                }),
+                bounds,
+                mouse::Cursor::Available(Point::new(46.0, 22.0)),
+            )
+            .expect("stay on second note");
+        assert!(action_message(stay_second).0.is_none());
+
+        let leave = interaction
+            .update(
+                &mut state,
+                &Event::Mouse(mouse::Event::CursorMoved {
+                    position: Point::new(100.0, 100.0),
+                }),
+                bounds,
+                mouse::Cursor::Unavailable,
+            )
+            .expect("leave notes");
+        assert_eq!(
+            action_message(leave).0,
+            Some(DrumMessage::NoteDragHover { note_index: None })
+        );
     }
 
     #[test]
