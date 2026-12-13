@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 
 pub mod adsr;
+pub mod app;
 pub mod arch_range_slider;
 pub mod arch_slider;
 pub mod audio_setup;
