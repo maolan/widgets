@@ -486,6 +486,7 @@ pub const PIANO_SCALE_ROOT_ALL: [PianoScaleRoot; 12] = [
 pub enum PitchCorrectionDetector {
     Neural,
     Classic,
+    Vespa,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

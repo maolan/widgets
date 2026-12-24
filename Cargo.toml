@@ -1,14 +1,14 @@
 [package]
 name = "maolan-widgets"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2024"
 description = "Widgets used for Maolan"
-license = "BSD-2-Clause"
-readme = "README.md"
-repository = "https://github.com/maolan/widgets"
-homepage = "https://maolan.rs"
 documentation = "https://doc.maolan.rs"
-keywords = ["audio", "midi", "daw", "widgets"]
+readme = "README.md"
+homepage = "https://maolan.rs"
+repository = "https://github.com/maolan/widgets"
+license = "BSD-2-Clause"
+keywords = ["audio", "daw", "midi", "widgets"]
 categories = ["multimedia::audio"]
 
 [dependencies]
