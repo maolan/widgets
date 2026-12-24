@@ -25,7 +25,7 @@ use crate::{
     },
     piano::OctaveKeyboard,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 const PLAYHEAD_WIDTH_PX: f32 = 1.0;
@@ -68,8 +68,12 @@ impl<S: AppState> PitchCorrection<S> {
             frame_likeness,
             inertia_ms,
             formant_compensation,
+            vibrato_depth,
             detector,
             mode,
+            layers,
+            active_layers,
+            primary_layer,
         ) = {
             let state = self.state.pitch_correction_snapshot();
             (
@@ -86,8 +90,12 @@ impl<S: AppState> PitchCorrection<S> {
                     .clamp(Self::FRAME_LIKENESS_MIN, Self::FRAME_LIKENESS_MAX),
                 state.inertia_ms.min(1000),
                 state.formant_compensation,
+                state.vibrato_depth,
                 state.detector,
                 state.mode,
+                state.layers.clone(),
+                state.active_layers.clone(),
+                state.primary_layer.clone(),
             )
         };
         let Some(roll) = roll else {
@@ -104,16 +112,60 @@ impl<S: AppState> PitchCorrection<S> {
         let notes_w = (roll.clip_length_samples as f32 * pps).max(1.0);
         let notes_h = MIDI_NOTE_COUNT as f32 * row_h;
 
+        let layer_colors = layers
+            .iter()
+            .filter_map(|layer| layer.color.map(|color| (layer.id.clone(), color)))
+            .collect::<HashMap<_, _>>();
+        let layer_buttons = layers.iter().fold(column![], |column, layer| {
+            let active = active_layers
+                .as_ref()
+                .is_none_or(|selected| selected.contains(&layer.id));
+            let label = if layer.generated {
+                format!("  ↳ {}", layer.name)
+            } else {
+                layer.name.clone()
+            };
+            let label = if primary_layer.as_deref() == Some(&layer.id) {
+                format!("{label} •")
+            } else {
+                label
+            };
+            let color = if active {
+                Color::WHITE
+            } else {
+                Color::from_rgba(0.55, 0.55, 0.58, 0.65)
+            };
+            column.push(
+                row![
+                    button(text(label).size(11).color(color))
+                        .on_press(Message::PitchCorrectionLayerSelected(layer.id.clone())),
+                    button(text("M").size(10)).on_press(Message::PitchCorrectionLayerMuteChanged {
+                        layer_id: layer.id.clone(),
+                        muted: !layer.muted,
+                    }),
+                    button(text("S").size(10)).on_press(Message::PitchCorrectionLayerSoloChanged {
+                        layer_id: layer.id.clone(),
+                        solo: !layer.solo,
+                    }),
+                ]
+                .spacing(3),
+            )
+        });
+
         let content = vec![
-            pin(canvas(PitchRollCanvas::new(
-                roll.clone(),
-                selected_points,
-                dragging_points,
-                selecting_rect,
-                pps,
-                row_h,
-                None,
-            ))
+            pin(canvas(
+                PitchRollCanvas::new(
+                    roll.clone(),
+                    selected_points,
+                    dragging_points,
+                    selecting_rect,
+                    pps,
+                    row_h,
+                    None,
+                )
+                .with_layer_selection(active_layers, layer_colors)
+                .with_vibrato_depth(vibrato_depth),
+            )
             .width(Length::Fixed(notes_w))
             .height(Length::Fixed(notes_h)))
             .position(Point::new(0.0, 0.0))
@@ -171,6 +223,7 @@ impl<S: AppState> PitchCorrection<S> {
 
         let info_strip = container(
             column![
+                layer_buttons,
                 text(format!("Frame likeness: {:.2}", frame_likeness)).size(10),
                 slider(
                     Self::FRAME_LIKENESS_MIN..=Self::FRAME_LIKENESS_MAX,
@@ -180,6 +233,13 @@ impl<S: AppState> PitchCorrection<S> {
                 .step(0.05_f32),
                 text(format!("Inertia: {} ms", inertia_ms)).size(10),
                 slider(0..=1000, inertia_ms, Message::PitchCorrectionInertiaChanged).step(1_u16),
+                text(format!("Vibrato depth: {:.0}%", vibrato_depth * 100.0)).size(10),
+                slider(
+                    0.0..=1.0,
+                    vibrato_depth,
+                    Message::PitchCorrectionVibratoDepthChanged
+                )
+                .step(0.01_f32),
                 checkbox(formant_compensation)
                     .label("Formant compensation")
                     .on_toggle(Message::PitchCorrectionFormantCompensationChanged),
@@ -207,6 +267,7 @@ impl<S: AppState> PitchCorrection<S> {
                         crate::app::options::PitchCorrectionMode::Shift
                     })
                 }),
+                button("Copy Harmony").on_press(Message::PitchCorrectionCopyHarmony),
                 button("Export MIDI").on_press(Message::ClipExportPitchCorrectionMidi {
                     track_idx: roll.track_idx.clone(),
                     clip_idx: roll.clip_index,
@@ -281,6 +342,9 @@ pub struct PitchRollCanvas {
     pixels_per_sample: f32,
     pub row_h: f32,
     playhead_x: Option<f32>,
+    active_layers: Option<HashSet<String>>,
+    layer_colors: HashMap<String, u32>,
+    vibrato_depth: f32,
 }
 
 impl PitchRollCanvas {
@@ -301,6 +365,53 @@ impl PitchRollCanvas {
             pixels_per_sample,
             row_h,
             playhead_x,
+            active_layers: None,
+            layer_colors: HashMap::new(),
+            vibrato_depth: 1.0,
+        }
+    }
+
+    pub fn with_vibrato_depth(mut self, vibrato_depth: f32) -> Self {
+        self.vibrato_depth = vibrato_depth.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn with_layer_selection(
+        mut self,
+        active_layers: Option<HashSet<String>>,
+        layer_colors: HashMap<String, u32>,
+    ) -> Self {
+        self.active_layers = active_layers;
+        self.layer_colors = layer_colors;
+        self
+    }
+
+    fn point_is_active(&self, point: &PitchCorrectionPoint) -> bool {
+        match &point.layer_id {
+            Some(layer_id) => self
+                .active_layers
+                .as_ref()
+                .is_none_or(|active| active.contains(layer_id)),
+            None => true,
+        }
+    }
+
+    fn color_for_point(&self, point: &PitchCorrectionPoint) -> Color {
+        let base = pitch_color(point);
+        let Some(layer_id) = &point.layer_id else {
+            return base;
+        };
+        let Some(rgb) = self.layer_colors.get(layer_id) else {
+            return base;
+        };
+        if !self.point_is_active(point) {
+            return Color { a: 0.16, ..base };
+        }
+        Color {
+            r: ((rgb >> 16) & 0xff) as f32 / 255.0,
+            g: ((rgb >> 8) & 0xff) as f32 / 255.0,
+            b: (rgb & 0xff) as f32 / 255.0,
+            a: base.a,
         }
     }
 
@@ -319,6 +430,53 @@ impl PitchRollCanvas {
         }
     }
 
+    fn draw_pitch_contour(&self, frame: &mut Frame, point: &PitchCorrectionPoint, rect: Rectangle) {
+        let center_y =
+            (f32::from(PITCH_MAX) - point.target_midi_pitch.clamp(0.0, f32::from(PITCH_MAX)) + 0.5)
+                * self.row_h;
+        let center = Path::line(
+            Point::new(rect.x, center_y),
+            Point::new(rect.x + rect.width, center_y),
+        );
+        frame.stroke(
+            &center,
+            canvas::Stroke::default()
+                .with_width(1.0)
+                .with_color(Color::from_rgba(0.95, 0.95, 0.95, 0.45)),
+        );
+
+        let mut previous = None;
+        let point_end = point.start_sample.saturating_add(point.length_samples);
+        for raw in self
+            .roll
+            .raw_points
+            .iter()
+            .filter(|raw| raw.layer_id == point.layer_id)
+            .filter(|raw| raw.start_sample >= point.start_sample && raw.start_sample <= point_end)
+        {
+            if raw.clarity < 0.5 {
+                previous = None;
+                continue;
+            }
+            let x = (raw.start_sample as f32 * self.pixels_per_sample)
+                .clamp(rect.x, rect.x + rect.width);
+            let deviation = raw.detected_midi_pitch - point.detected_midi_pitch;
+            let y = (center_y - deviation * self.vibrato_depth * self.row_h)
+                .clamp(rect.y, rect.y + rect.height);
+            let current = Point::new(x, y);
+            if let Some(previous) = previous {
+                let line = Path::line(previous, current);
+                frame.stroke(
+                    &line,
+                    canvas::Stroke::default()
+                        .with_width(1.25)
+                        .with_color(Color::from_rgba(0.98, 0.98, 0.98, 0.9)),
+                );
+            }
+            previous = Some(current);
+        }
+    }
+
     fn hit_test(&self, position: Point, bounds: Rectangle) -> Option<usize> {
         self.roll
             .points
@@ -326,6 +484,9 @@ impl PitchRollCanvas {
             .enumerate()
             .rev()
             .find_map(|(idx, point)| {
+                if !self.point_is_active(point) {
+                    return None;
+                }
                 let rect = self.point_bounds(point, bounds);
                 (position.x >= rect.x
                     && position.x <= rect.x + rect.width
@@ -363,6 +524,14 @@ impl Program<Message> for PitchRollCanvas {
         cursor: mouse::Cursor,
     ) -> Option<CanvasAction<Message>> {
         match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let Some(position) = cursor.position_in(bounds) {
+                    return Some(
+                        CanvasAction::publish(Message::PitchCorrectionDrawNote { position })
+                            .and_capture(),
+                    );
+                }
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(position) = cursor.position_in(bounds) {
                     state.drag_start = Some(position);
@@ -502,7 +671,8 @@ impl Program<Message> for PitchRollCanvas {
                 Size::new(rect_bounds.width, rect_bounds.height),
                 crate::iced::border::Radius::from(2.0),
             );
-            frame.fill(&rect, pitch_color(display_point));
+            frame.fill(&rect, self.color_for_point(display_point));
+            self.draw_pitch_contour(&mut frame, display_point, rect_bounds);
             if self.selected_points.contains(&idx) {
                 frame.stroke(
                     &rect,
@@ -575,6 +745,7 @@ mod tests {
             frame_likeness: 0.5,
             raw_points: Vec::new(),
             points: vec![PitchCorrectionPoint {
+                layer_id: None,
                 start_sample: 10,
                 length_samples: 8,
                 detected_midi_pitch: 60.0,
@@ -673,8 +844,36 @@ mod tests {
     }
 
     #[test]
+    fn inactive_layer_is_not_hit_tested() {
+        let mut roll = sample_roll();
+        roll.points[0].layer_id = Some("alto".to_string());
+        let canvas = PitchRollCanvas::new(
+            roll,
+            std::collections::HashSet::new(),
+            None,
+            None,
+            2.0,
+            10.0,
+            None,
+        )
+        .with_layer_selection(Some(HashSet::new()), HashMap::new());
+        let rect = canvas.point_bounds(
+            &canvas.roll.points[0],
+            Rectangle::new(Point::ORIGIN, Size::new(400.0, 400.0)),
+        );
+        let position = Point::new(rect.x + 1.0, rect.y + 1.0);
+        let bounds = Rectangle::new(Point::ORIGIN, Size::new(400.0, 400.0));
+        assert_eq!(canvas.hit_test(position, bounds), None);
+
+        let canvas =
+            canvas.with_layer_selection(Some(HashSet::from(["alto".to_string()])), HashMap::new());
+        assert_eq!(canvas.hit_test(position, bounds), Some(0));
+    }
+
+    #[test]
     fn pitch_color_returns_color() {
         let point = PitchCorrectionPoint {
+            layer_id: None,
             start_sample: 0,
             length_samples: 100,
             detected_midi_pitch: 60.0,

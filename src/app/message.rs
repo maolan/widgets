@@ -73,6 +73,20 @@ pub enum AppMessage {
     PitchCorrectionSelectRectEnd,
 
     PitchCorrectionClearSelection,
+    PitchCorrectionLayerSelected(String),
+    PitchCorrectionVibratoDepthChanged(f32),
+    PitchCorrectionCopyHarmony,
+    PitchCorrectionDrawNote {
+        position: Point,
+    },
+    PitchCorrectionLayerMuteChanged {
+        layer_id: String,
+        muted: bool,
+    },
+    PitchCorrectionLayerSoloChanged {
+        layer_id: String,
+        solo: bool,
+    },
 
     PitchCorrectionFrameLikenessChanged(f32),
 

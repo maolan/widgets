@@ -24,8 +24,21 @@ pub struct PianoData {
     pub midnam_note_names: HashMap<u8, String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct PitchCorrectionLayer {
+    pub id: String,
+    pub name: String,
+    pub color: Option<u32>,
+    pub generated: bool,
+    pub source_layer_id: Option<String>,
+    pub muted: bool,
+    pub solo: bool,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PitchCorrectionPoint {
+    #[serde(default)]
+    pub layer_id: Option<String>,
     pub start_sample: usize,
     pub length_samples: usize,
     pub detected_midi_pitch: f32,
@@ -171,8 +184,12 @@ pub struct PitchCorrectionSnapshot {
     pub frame_likeness: f32,
     pub inertia_ms: u16,
     pub formant_compensation: bool,
+    pub vibrato_depth: f32,
     pub detector: PitchCorrectionDetector,
     pub mode: PitchCorrectionMode,
+    pub layers: Vec<PitchCorrectionLayer>,
+    pub active_layers: Option<std::collections::HashSet<String>>,
+    pub primary_layer: Option<String>,
 }
 
 pub trait AppState: Clone {
@@ -273,8 +290,12 @@ impl Default for WidgetState {
                 frame_likeness: MIN_PITCH_CORRECTION_FRAME_LIKENESS,
                 inertia_ms: DEFAULT_PITCH_CORRECTION_INERTIA_MS,
                 formant_compensation: DEFAULT_PITCH_CORRECTION_FORMANT_COMPENSATION,
+                vibrato_depth: 1.0,
                 detector: crate::app::options::PitchCorrectionDetector::Neural,
                 mode: crate::app::options::PitchCorrectionMode::Resynth,
+                layers: Vec::new(),
+                active_layers: None,
+                primary_layer: None,
             },
         }
     }
