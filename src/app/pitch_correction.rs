@@ -1,9 +1,9 @@
 use crate::iced::{
     Background, Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, mouse,
     widget::{
-        button, canvas,
+        Id, button, canvas,
         canvas::{Action as CanvasAction, Frame, Geometry, Path, Program},
-        checkbox, column, container, pin, row, slider, text, vertical_slider,
+        checkbox, column, container, mouse_area, pin, row, slider, text, vertical_slider,
     },
 };
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
         NoteArea, PianoGridScrollCallbacks, PianoGridScrollLayout, PianoGridScrolls,
         piano_grid_scrollers,
     },
-    piano::OctaveKeyboard,
+    piano::{OctaveKeyboard, Orientation},
 };
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -74,6 +74,7 @@ impl<S: AppState> PitchCorrection<S> {
             layers,
             active_layers,
             primary_layer,
+            drag_audition_note,
         ) = {
             let state = self.state.pitch_correction_snapshot();
             (
@@ -96,6 +97,7 @@ impl<S: AppState> PitchCorrection<S> {
                 state.layers.clone(),
                 state.active_layers.clone(),
                 state.primary_layer.clone(),
+                state.drag_audition_note,
             )
         };
         let Some(roll) = roll else {
@@ -183,21 +185,58 @@ impl<S: AppState> PitchCorrection<S> {
         }
         .view(content);
 
+        let visible_names = HashMap::new();
+        let active_pitch = drag_audition_note;
         let keyboard = (0..OCTAVES).fold(column![], |col, octave_idx| {
             let octave = (OCTAVES - 1 - octave_idx) as u8;
             let octave_h = piano::octave_note_count(octave) as f32 * row_h;
+            let names = visible_names.clone();
             col.push(
-                canvas(OctaveKeyboard::new(
-                    octave,
-                    HashMap::new(),
-                    |_, _| Message::None,
-                    |_| Message::None,
-                ))
-                .width(Length::Fixed(KEYBOARD_WIDTH))
-                .height(Length::Fixed(octave_h)),
+                mouse_area(
+                    container(
+                        canvas(
+                            OctaveKeyboard::new(
+                                octave,
+                                names,
+                                Message::PianoKeyPressed,
+                                Message::PianoKeyReleased,
+                            )
+                            .with_highlighted_pitch(active_pitch)
+                            .with_orientation(Orientation::Degree270),
+                        )
+                        .width(Length::Fixed(KEYBOARD_WIDTH))
+                        .height(Length::Fixed(octave_h)),
+                    )
+                    .id(Id::from(format!("kb_{octave}_{}", visible_names.len())))
+                    .padding(0),
+                )
+                .on_move(move |position| {
+                    let bounds = Rectangle {
+                        x: 0.0,
+                        y: 0.0,
+                        width: KEYBOARD_WIDTH,
+                        height: octave_h,
+                    };
+                    Message::PianoKeyHover(
+                        crate::piano::note_at_in_range(
+                            position,
+                            bounds,
+                            Orientation::Degree270,
+                            piano::octave_note_count(octave),
+                        )
+                        .map(|(key, velocity)| (octave * 12 + key, velocity)),
+                    )
+                }),
             )
         });
-        let keyboard = container(keyboard).style(|_theme| container::Style {
+        let keyboard = container(
+            keyboard
+                .width(Length::Fixed(KEYBOARD_WIDTH))
+                .height(Length::Shrink),
+        )
+        .width(Length::Fixed(KEYBOARD_WIDTH))
+        .height(Length::Fill)
+        .style(|_theme| container::Style {
             background: Some(Background::Color(Color::from_rgba(0.12, 0.12, 0.12, 1.0))),
             ..container::Style::default()
         });
@@ -220,6 +259,7 @@ impl<S: AppState> PitchCorrection<S> {
                 on_scroll_xy: |x, y| Message::PianoScrollChanged { x, y },
             },
         );
+        let keyboard_scroll = mouse_area(keyboard_scroll).on_exit(Message::PianoKeyHover(None));
 
         let info_strip = container(
             column![
