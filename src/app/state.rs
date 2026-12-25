@@ -190,6 +190,7 @@ pub struct PitchCorrectionSnapshot {
     pub layers: Vec<PitchCorrectionLayer>,
     pub active_layers: Option<std::collections::HashSet<String>>,
     pub primary_layer: Option<String>,
+    pub drag_audition_note: Option<u8>,
 }
 
 pub trait AppState: Clone {
@@ -296,6 +297,7 @@ impl Default for WidgetState {
                 layers: Vec::new(),
                 active_layers: None,
                 primary_layer: None,
+                drag_audition_note: None,
             },
         }
     }
