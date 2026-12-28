@@ -17,6 +17,7 @@ use crate::{
         NOTES_PER_OCTAVE, OCTAVES, PITCH_MAX, TOOLS_STRIP_WIDTH, WHITE_KEY_HEIGHT,
         WHITE_KEYS_PER_OCTAVE,
     },
+    multi_toggler::{LabelPosition, horizontal_multi_toggler},
 };
 use crate::{
     note_area::{
@@ -69,6 +70,7 @@ impl<S: AppState> PitchCorrection<S> {
             inertia_ms,
             formant_compensation,
             vibrato_depth,
+            content_kind,
             detector,
             mode,
             layers,
@@ -92,6 +94,7 @@ impl<S: AppState> PitchCorrection<S> {
                 state.inertia_ms.min(1000),
                 state.formant_compensation,
                 state.vibrato_depth,
+                state.content_kind,
                 state.detector,
                 state.mode,
                 state.layers.clone(),
@@ -261,9 +264,60 @@ impl<S: AppState> PitchCorrection<S> {
         );
         let keyboard_scroll = mouse_area(keyboard_scroll).on_exit(Message::PianoKeyHover(None));
 
+        let detector_controls = row![
+            column![
+                text("Detector").size(10),
+                horizontal_multi_toggler(
+                    ["no AI", "AI", "choir"],
+                    match detector {
+                        crate::app::options::PitchCorrectionDetector::Classic => 0,
+                        crate::app::options::PitchCorrectionDetector::Neural => 1,
+                        crate::app::options::PitchCorrectionDetector::Vespa => 2,
+                    },
+                    |index| {
+                        Message::PitchCorrectionDetectorChanged(match index {
+                            0 => crate::app::options::PitchCorrectionDetector::Classic,
+                            1 => crate::app::options::PitchCorrectionDetector::Neural,
+                            _ => crate::app::options::PitchCorrectionDetector::Vespa,
+                        })
+                    },
+                )
+                .label_position(LabelPosition::Right),
+            ]
+            .spacing(8)
+        ]
+        .spacing(2);
+        let detector_controls = if matches!(
+            detector,
+            crate::app::options::PitchCorrectionDetector::Neural
+        ) {
+            detector_controls.push(
+                column![
+                    text("Content").size(10),
+                    horizontal_multi_toggler(
+                        ["instrument", "vocal"],
+                        usize::from(matches!(
+                            content_kind,
+                            crate::app::options::PitchContentKind::Vocal
+                        )),
+                        |index| {
+                            Message::PitchCorrectionContentKindChanged(if index == 0 {
+                                crate::app::options::PitchContentKind::Instrument
+                            } else {
+                                crate::app::options::PitchContentKind::Vocal
+                            })
+                        },
+                    )
+                    .label_position(LabelPosition::Right),
+                ]
+                .spacing(8),
+            )
+        } else {
+            detector_controls
+        };
+
         let info_strip = container(
             column![
-                layer_buttons,
                 text(format!("Frame likeness: {:.2}", frame_likeness)).size(10),
                 slider(
                     Self::FRAME_LIKENESS_MIN..=Self::FRAME_LIKENESS_MAX,
@@ -283,35 +337,29 @@ impl<S: AppState> PitchCorrection<S> {
                 checkbox(formant_compensation)
                     .label("Formant compensation")
                     .on_toggle(Message::PitchCorrectionFormantCompensationChanged),
-                checkbox(matches!(
-                    detector,
-                    crate::app::options::PitchCorrectionDetector::Neural
-                ))
-                .label("Neural detection (GPU)")
-                .on_toggle(|enabled| {
-                    Message::PitchCorrectionDetectorChanged(if enabled {
-                        crate::app::options::PitchCorrectionDetector::Neural
-                    } else {
-                        crate::app::options::PitchCorrectionDetector::Classic
-                    })
-                }),
-                checkbox(matches!(
-                    mode,
-                    crate::app::options::PitchCorrectionMode::Resynth
-                ))
-                .label("Resynthesis (GPU)")
-                .on_toggle(|enabled| {
-                    Message::PitchCorrectionModeChanged(if enabled {
+                detector_controls,
+                text("Corrector").size(10),
+                horizontal_multi_toggler(
+                    ["no AI", "AI"],
+                    usize::from(matches!(
+                        mode,
                         crate::app::options::PitchCorrectionMode::Resynth
-                    } else {
-                        crate::app::options::PitchCorrectionMode::Shift
-                    })
-                }),
+                    )),
+                    |index| {
+                        Message::PitchCorrectionModeChanged(if index == 0 {
+                            crate::app::options::PitchCorrectionMode::Shift
+                        } else {
+                            crate::app::options::PitchCorrectionMode::Resynth
+                        })
+                    },
+                )
+                .label_position(LabelPosition::Right),
                 button("Copy Harmony").on_press(Message::PitchCorrectionCopyHarmony),
                 button("Export MIDI").on_press(Message::ClipExportPitchCorrectionMidi {
                     track_idx: roll.track_idx.clone(),
                     clip_idx: roll.clip_index,
                 }),
+                layer_buttons,
             ]
             .spacing(8)
             .width(Length::Fill),
@@ -491,7 +539,7 @@ impl PitchRollCanvas {
             .roll
             .raw_points
             .iter()
-            .filter(|raw| raw.layer_id == point.layer_id)
+            .filter(|raw| raw.layer_id == point.layer_id && raw.note_id == point.note_id)
             .filter(|raw| raw.start_sample >= point.start_sample && raw.start_sample <= point_end)
         {
             if raw.clarity < 0.5 {
@@ -786,6 +834,7 @@ mod tests {
             raw_points: Vec::new(),
             points: vec![PitchCorrectionPoint {
                 layer_id: None,
+                note_id: None,
                 start_sample: 10,
                 length_samples: 8,
                 detected_midi_pitch: 60.0,
@@ -914,6 +963,7 @@ mod tests {
     fn pitch_color_returns_color() {
         let point = PitchCorrectionPoint {
             layer_id: None,
+            note_id: None,
             start_sample: 0,
             length_samples: 100,
             detected_midi_pitch: 60.0,

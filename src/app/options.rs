@@ -483,6 +483,12 @@ pub const PIANO_SCALE_ROOT_ALL: [PianoScaleRoot; 12] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PitchContentKind {
+    Instrument,
+    Vocal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PitchCorrectionDetector {
     Neural,
     Classic,

@@ -1,7 +1,7 @@
 use crate::{
     app::options::{
         MidiEditorViewMode, PianoScale, PianoScaleChordSelection, PianoScaleRoot,
-        PianoVelocityKind, PitchCorrectionDetector, PitchCorrectionMode,
+        PianoVelocityKind, PitchContentKind, PitchCorrectionDetector, PitchCorrectionMode,
     },
     midi::{
         PianoControllerLane, PianoControllerPoint, PianoNote, PianoNrpnKind, PianoRpnKind,
@@ -39,6 +39,8 @@ pub struct PitchCorrectionLayer {
 pub struct PitchCorrectionPoint {
     #[serde(default)]
     pub layer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_id: Option<u64>,
     pub start_sample: usize,
     pub length_samples: usize,
     pub detected_midi_pitch: f32,
@@ -185,6 +187,7 @@ pub struct PitchCorrectionSnapshot {
     pub inertia_ms: u16,
     pub formant_compensation: bool,
     pub vibrato_depth: f32,
+    pub content_kind: PitchContentKind,
     pub detector: PitchCorrectionDetector,
     pub mode: PitchCorrectionMode,
     pub layers: Vec<PitchCorrectionLayer>,
@@ -292,6 +295,7 @@ impl Default for WidgetState {
                 inertia_ms: DEFAULT_PITCH_CORRECTION_INERTIA_MS,
                 formant_compensation: DEFAULT_PITCH_CORRECTION_FORMANT_COMPENSATION,
                 vibrato_depth: 1.0,
+                content_kind: crate::app::options::PitchContentKind::Instrument,
                 detector: crate::app::options::PitchCorrectionDetector::Neural,
                 mode: crate::app::options::PitchCorrectionMode::Resynth,
                 layers: Vec::new(),
