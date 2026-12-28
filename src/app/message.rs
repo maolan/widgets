@@ -94,6 +94,8 @@ pub enum AppMessage {
 
     PitchCorrectionFormantCompensationChanged(bool),
 
+    PitchCorrectionContentKindChanged(crate::app::options::PitchContentKind),
+
     PitchCorrectionDetectorChanged(crate::app::options::PitchCorrectionDetector),
 
     PitchCorrectionModeChanged(crate::app::options::PitchCorrectionMode),
